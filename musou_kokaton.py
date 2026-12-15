@@ -72,6 +72,8 @@ class Bird(pg.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.center = xy
         self.speed = 10
+        self.state = "normal"  # こうかとんの状態（"normal"：通常／"hyper"：無敵）
+        self.hyper_life = 0  # 無敵状態の残り時間（フレーム数）
 
     def change_img(self, num: int, screen: pg.Surface):
         """
@@ -99,6 +101,12 @@ class Bird(pg.sprite.Sprite):
         if not (sum_mv[0] == 0 and sum_mv[1] == 0):
             self.dire = tuple(sum_mv)
             self.image = self.imgs[self.dire]
+        if self.state == "hyper":  # 無敵状態の間だけ，画像にラプラシアンフィルタを掛けて見た目を変える
+            self.image = pg.transform.laplacian(self.imgs[self.dire])
+            self.hyper_life -= 1  # 無敵状態の残り時間を1フレーム減らす
+            if self.hyper_life < 0:  # 残り時間が尽きたら通常状態に戻す
+                self.state = "normal"
+                self.image = self.imgs[self.dire]
         screen.blit(self.image, self.rect)
 
 
@@ -352,6 +360,11 @@ def main():
             if event.type == pg.KEYDOWN and event.key == pg.K_e and score.value > 20:  # もしeキーが押され、スコアが20より大きかった場合
                 score.value -= 20  # スコアから20差し引き
                 EMP(emys, bombs, screen)  # EMP発動!!!!
+            if event.type == pg.KEYDOWN and event.key == pg.K_RSHIFT and score.value > 100:
+                # 右Shiftキー押下，かつ，スコアが100より大きいとき，スコアを100消費して無敵状態にする
+                bird.state = "hyper"
+                bird.hyper_life = 500
+                score.value -= 100
         screen.blit(bg_img, [0, 0])
 
         if tmr%200 == 0:  # 200フレームに1回，敵機を出現させる
@@ -379,6 +392,10 @@ def main():
 
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
             if bomb.state == "inactive":  # もし爆弾の状態がinactiveなら当たってもゲームオーバーとならない
+                continue
+            if bird.state == "hyper":  # 無敵状態なら，ゲームオーバーにせず爆弾を爆発させて1点アップ
+                exps.add(Explosion(bomb, 50))
+                score.value += 1
                 continue
             life.num -= 1  # 残機を1減らす
             if life.num <= 0:  # 残機が0になったらゲームオーバー
