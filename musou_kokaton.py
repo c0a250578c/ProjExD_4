@@ -331,6 +331,49 @@ class Life:
             screen.blit(self.image, self.rect)
 
 
+
+class Shield(pg.sprite.Sprite):
+    """
+    防御壁に関するクラス
+    """
+    def __init__(self, bird: Bird, life: int):
+        """
+        こうかとんの向いている方向に光る防御壁を生成する
+        引数1 bird：防御壁を出すこうかとん
+        引数2 life：発動時間
+        """
+        super().__init__()
+        width, height = 20, bird.rect.height*2
+        vx, vy = bird.dire
+        angle = math.degrees(math.atan2(-vy, vx))
+        self.imgs = []
+        for glow in [(0, 100, 255), (0, 220, 255)]:  # 光の色を2種類用意
+            img = pg.Surface((width, height), pg.SRCALPHA)  # 透明なSurface
+            pg.draw.rect(img, (0, 0, 255, 150), (0, 0, width, height), border_radius=10)  # 外側の青
+            pg.draw.rect(img, (*glow, 220), (3, 3, width-6, height-6), border_radius=7)  # 内側の光
+            pg.draw.rect(img, (255, 255, 255), (7, 7, width-14, height-14), border_radius=3)  # 白い芯
+            self.imgs.append(pg.transform.rotate(img, angle))
+        self.blank = pg.Surface(self.imgs[0].get_size(), pg.SRCALPHA)  # 点滅の消灯用
+        self.image = self.imgs[0]
+        self.rect = self.image.get_rect()
+        # こうかとんの中心から，向いている方向に1体分ずらす
+        self.rect.centerx = bird.rect.centerx+bird.rect.width*math.cos(math.radians(angle))
+        self.rect.centery = bird.rect.centery-bird.rect.height*math.sin(math.radians(angle))
+        self.life = life
+
+    def update(self):
+        """
+        発動時間を1減算し，光らせる（残り100フレーム未満は点滅）
+        0未満になったら防御壁を削除する
+        """
+        self.life -= 1
+        self.image = self.imgs[self.life//8 % 2]  # 8フレームごとに色を切り替える
+        if self.life < 100 and self.life//5 % 2 == 0:  # 消える直前の点滅
+            self.image = self.blank
+        if self.life < 0:
+            self.kill()
+
+
 def main():
     pg.display.set_caption("真！こうかとん無双")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
@@ -343,6 +386,7 @@ def main():
     beams = pg.sprite.Group()
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
+    shields = pg.sprite.Group()
     gras = pg.sprite.Group()
 
     tmr = 0
@@ -354,6 +398,10 @@ def main():
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
                 beams.add(Beam(bird))
+            if event.type == pg.KEYDOWN and event.key == pg.K_s:
+                if score.value > 50 and len(shields) == 0:
+                    shields.add(Shield(bird, 400))
+                    score.value -= 50
             if event.type == pg.KEYDOWN and event.key == pg.K_RETURN and score.value > 200:
                 gras.add(Gravity(400))  # 400フレームの重力場を発動
                 score.value -= 200  # スコアを200消費
@@ -384,6 +432,11 @@ def main():
             exps.add(Explosion(bomb, 50))  # 爆発エフェクト
             score.value += 1  # 1点アップ
 
+        for bomb in pg.sprite.groupcollide(bombs, shields, True, False).keys():  # 防御壁と衝突した爆弾リスト
+            exps.add(Explosion(bomb, 50))  # 爆発エフェクト
+        shields.update()
+        shields.draw(screen)
+        
         for bomb in pg.sprite.groupcollide(bombs, gras, True, False).keys():  # 重力場内の爆弾
             exps.add(Explosion(bomb, 50))  # 爆発エフェクト
 
