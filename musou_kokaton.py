@@ -72,6 +72,8 @@ class Bird(pg.sprite.Sprite):
         self.rect = self.image.get_rect()
         self.rect.center = xy
         self.speed = 10
+        self.state = "normal"  # こうかとんの状態（"normal"：通常／"hyper"：無敵）
+        self.hyper_life = 0  # 無敵状態の残り時間（フレーム数）
 
     def change_img(self, num: int, screen: pg.Surface):
         """
@@ -99,6 +101,12 @@ class Bird(pg.sprite.Sprite):
         if not (sum_mv[0] == 0 and sum_mv[1] == 0):
             self.dire = tuple(sum_mv)
             self.image = self.imgs[self.dire]
+        if self.state == "hyper":  # 無敵状態の間だけ，画像にラプラシアンフィルタを掛けて見た目を変える
+            self.image = pg.transform.laplacian(self.imgs[self.dire])
+            self.hyper_life -= 1  # 無敵状態の残り時間を1フレーム減らす
+            if self.hyper_life < 0:  # 残り時間が尽きたら通常状態に戻す
+                self.state = "normal"
+                self.image = self.imgs[self.dire]
         screen.blit(self.image, self.rect)
 
 
@@ -126,6 +134,7 @@ class Bomb(pg.sprite.Sprite):
         self.rect.centerx = emy.rect.centerx
         self.rect.centery = emy.rect.centery+emy.rect.height//2
         self.speed = 6
+        self.state = "active"  # 爆弾の状態、デフォルトはactive
 
     def update(self):
         """
@@ -241,6 +250,86 @@ class Score:
         self.image = self.font.render(f"Score: {self.value}", 0, self.color)
         screen.blit(self.image, self.rect)
 
+class EMP:
+    """
+    発動時に存在する敵機と爆弾を無効化するクラス
+    """
+    def __init__(self, emys: pg.sprite.Group, bombs: pg.sprite.Group, screen: pg.Surface):
+        """
+        敵機と爆弾を無効化し，画面全体に半透明の黄色矩形を0.05秒表示する
+        """
+        # 敵機の無効化
+        for emy in emys:
+            emy.interval = math.inf  # intervalを無限大(inf)に設定
+            emy.image = pg.transform.laplacian(emy.image)
+
+        # 爆弾の無効化
+        for bomb in bombs:
+            bomb.speed /= 2
+            bomb.state = "inactive"  # 爆弾のステータスをinactiveに変更する
+
+        image = pg.Surface((WIDTH, HEIGHT))  # 新たなSurfaceを作る
+        pg.draw.rect(image, (255, 255, 0), (0, 0, WIDTH, HEIGHT))  # 黄色の短形
+        image.set_alpha(128)
+        screen.blit(image, (0,0))
+        pg.display.update()
+        time.sleep(0.05)  # 0.05秒描画
+
+
+
+class Gravity(pg.sprite.Sprite):
+    """
+    画面全体を覆う重力場に関するクラス
+    """
+    def __init__(self, life: int):
+        """
+        画面全体を覆う半透明の黒い矩形Surfaceを生成する
+        引数 life：発動時間（フレーム数）
+        """
+        super().__init__()
+        self.image = pg.Surface((WIDTH, HEIGHT))
+        pg.draw.rect(self.image, (0, 0, 0), (0, 0, WIDTH, HEIGHT))  # 黒い矩形
+        self.image.set_alpha(128)  # 半透明にする
+        self.rect = self.image.get_rect()
+        self.life = life
+
+    def update(self):
+        """
+        発動時間を1減らし，0未満になったらグループから削除する
+        """
+        self.life -= 1
+        if self.life < 0:
+            self.kill()
+
+
+class Life:
+    """
+    残機数（ライフ）をハートで画面右下に表示するクラス
+    """
+    def __init__(self, num: int):
+        """
+        ハートのSurfaceを生成する
+        引数 num：初期残機数
+        """
+        self.num = num
+        self.image = pg.Surface((40, 40))  # 40x40の空のSurface
+        points = [(16*math.sin(t/100)**3 + 20,
+                   -(13*math.cos(t/100) - 5*math.cos(2*t/100)
+                     - 2*math.cos(3*t/100) - math.cos(4*t/100)) + 20
+                   ) for t in range(0, 628)]
+        pg.draw.polygon(self.image, (255, 0, 0), points)  # 赤いハートを描く
+        self.image.set_colorkey((0, 0, 0))  # 黒い部分を透明にする
+        self.rect = self.image.get_rect()
+
+    def update(self, screen: pg.Surface):
+        """
+        残機数の数だけハートを右から順に描画する
+        引数 screen：画面Surface
+        """
+        for i in range(self.num):
+            self.rect.center = WIDTH-50-50*i, HEIGHT-50  # 一番右が右から50・下から50
+            screen.blit(self.image, self.rect)
+
 
 
 class Shield(pg.sprite.Sprite):
@@ -290,6 +379,7 @@ def main():
     screen = pg.display.set_mode((WIDTH, HEIGHT))
     bg_img = pg.image.load(f"fig/pg_bg.jpg")
     score = Score()
+    life = Life(3)
 
     bird = Bird(3, (900, 400))
     bombs = pg.sprite.Group()
@@ -297,6 +387,7 @@ def main():
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
     shields = pg.sprite.Group()
+    gras = pg.sprite.Group()
 
     tmr = 0
     clock = pg.time.Clock()
@@ -311,6 +402,17 @@ def main():
                 if score.value > 50 and len(shields) == 0:
                     shields.add(Shield(bird, 400))
                     score.value -= 50
+            if event.type == pg.KEYDOWN and event.key == pg.K_RETURN and score.value > 200:
+                gras.add(Gravity(400))  # 400フレームの重力場を発動
+                score.value -= 200  # スコアを200消費
+            if event.type == pg.KEYDOWN and event.key == pg.K_e and score.value > 20:  # もしeキーが押され、スコアが20より大きかった場合
+                score.value -= 20  # スコアから20差し引き
+                EMP(emys, bombs, screen)  # EMP発動!!!!
+            if event.type == pg.KEYDOWN and event.key == pg.K_RSHIFT and score.value > 100:
+                # 右Shiftキー押下，かつ，スコアが100より大きいとき，スコアを100消費して無敵状態にする
+                bird.state = "hyper"
+                bird.hyper_life = 500
+                score.value -= 100
         screen.blit(bg_img, [0, 0])
 
         if tmr%200 == 0:  # 200フレームに1回，敵機を出現させる
@@ -335,12 +437,26 @@ def main():
         shields.update()
         shields.draw(screen)
         
+        for bomb in pg.sprite.groupcollide(bombs, gras, True, False).keys():  # 重力場内の爆弾
+            exps.add(Explosion(bomb, 50))  # 爆発エフェクト
+
+        for emy in pg.sprite.groupcollide(emys, gras, True, False).keys():  # 重力場内の敵機
+            exps.add(Explosion(emy, 100))  # 爆発エフェクト
+
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
-            bird.change_img(8, screen)  # こうかとん悲しみエフェクト
-            score.update(screen)
-            pg.display.update()
-            time.sleep(2)
-            return
+            if bomb.state == "inactive":  # もし爆弾の状態がinactiveなら当たってもゲームオーバーとならない
+                continue
+            if bird.state == "hyper":  # 無敵状態なら，ゲームオーバーにせず爆弾を爆発させて1点アップ
+                exps.add(Explosion(bomb, 50))
+                score.value += 1
+                continue
+            life.num -= 1  # 残機を1減らす
+            if life.num <= 0:  # 残機が0になったらゲームオーバー
+                bird.change_img(8, screen)  # こうかとん悲しみエフェクト
+                score.update(screen)
+                pg.display.update()
+                time.sleep(2)
+                return
 
         bird.update(key_lst, screen)
         beams.update()
@@ -349,9 +465,12 @@ def main():
         emys.draw(screen)
         bombs.update()
         bombs.draw(screen)
+        gras.update()
+        gras.draw(screen)
         exps.update()
         exps.draw(screen)
         score.update(screen)
+        life.update(screen)
         pg.display.update()
         tmr += 1
         clock.tick(50)
