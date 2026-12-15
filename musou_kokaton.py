@@ -122,7 +122,7 @@ class Bomb(pg.sprite.Sprite):
         self.image.set_colorkey((0, 0, 0))
         self.rect = self.image.get_rect()
         # 爆弾を投下するemyから見た攻撃対象のbirdの方向を計算
-        self.vx, self.vy = calc_orientation(emy.rect, bird.rect)  
+        self.vx, self.vy = calc_orientation(emy.rect, bird.rect)
         self.rect.centerx = emy.rect.centerx
         self.rect.centery = emy.rect.centery+emy.rect.height//2
         self.speed = 6
@@ -141,30 +141,207 @@ class Beam(pg.sprite.Sprite):
     """
     ビームに関するクラス
     """
-    def __init__(self, bird: Bird):
+    def __init__(
+        self,
+        bird: Bird,
+        angle0: float = 0,
+        scale: float = 1.0,
+        speed: float = 10,
+        bounces: int = 0,
+    ):
         """
         ビーム画像Surfaceを生成する
-        引数 bird：ビームを放つこうかとん
+        引数1 bird：ビームを放つこうかとん
+        引数2 angle0：ビームの回転角度オフセット（度）
+        引数3 scale：ビーム画像の拡大率
+        引数4 speed：ビームの移動速度
+        引数5 bounces：壁での最大反射回数
         """
         super().__init__()
         self.vx, self.vy = bird.dire
-        angle = math.degrees(math.atan2(-self.vy, self.vx))
-        self.image = pg.transform.rotozoom(pg.image.load(f"fig/beam.png"), angle, 1.0)
+        angle = math.degrees(math.atan2(-self.vy, self.vx)) + angle0
+        self.orig_img = pg.image.load(f"fig/beam.png")
+        self.scale = scale
+        self.image = pg.transform.rotozoom(self.orig_img, angle, self.scale)
         self.vx = math.cos(math.radians(angle))
         self.vy = -math.sin(math.radians(angle))
         self.rect = self.image.get_rect()
         self.rect.centery = bird.rect.centery+bird.rect.height*self.vy
         self.rect.centerx = bird.rect.centerx+bird.rect.width*self.vx
-        self.speed = 10
+        self.speed = speed
+        self.bounces = bounces
 
     def update(self):
         """
         ビームを速度ベクトルself.vx, self.vyに基づき移動させる
-        引数 screen：画面Surface
+        壁反射回数が残っている場合は画面端で反射し，残っていない場合は画面外で削除する
         """
         self.rect.move_ip(self.speed*self.vx, self.speed*self.vy)
-        if check_bound(self.rect) != (True, True):
+        if self.bounces > 0:
+            reflected = False
+            if self.rect.left < 0:
+                self.rect.left = 0
+                self.vx = abs(self.vx)
+                reflected = True
+            elif self.rect.right > WIDTH:
+                self.rect.right = WIDTH
+                self.vx = -abs(self.vx)
+                reflected = True
+            if self.rect.top < 0:
+                self.rect.top = 0
+                self.vy = abs(self.vy)
+                reflected = True
+            elif self.rect.bottom > HEIGHT:
+                self.rect.bottom = HEIGHT
+                self.vy = -abs(self.vy)
+                reflected = True
+            if reflected:
+                self.bounces -= 1
+                angle = math.degrees(math.atan2(-self.vy, self.vx))
+                center = self.rect.center
+                self.image = pg.transform.rotozoom(self.orig_img, angle, self.scale)
+                self.rect = self.image.get_rect(center=center)
+                self.rect.clamp_ip(pg.Rect(0, 0, WIDTH, HEIGHT))
+        elif check_bound(self.rect) != (True, True):
             self.kill()
+
+
+class NeoBeam:
+    """
+    弾幕（複数方向ビーム）に関するクラス
+    """
+    def __init__(
+        self,
+        bird: Bird,
+        num: int,
+        scale: float = 1.0,
+        speed: float = 10,
+        bounces: int = 0,
+    ):
+        """
+        弾幕の生成設定を初期化する
+        引数1 bird：ビームを放つこうかとん
+        引数2 num：発射するビームの本数
+        引数3 scale：ビーム画像の拡大率
+        引数4 speed：ビームの移動速度
+        引数5 bounces：壁での最大反射回数
+        """
+        self.bird = bird
+        self.num = num
+        self.scale = scale
+        self.speed = speed
+        self.bounces = bounces
+
+    def gen_beams(self) -> list[Beam]:
+        """
+        -50°〜+50°の範囲で指定本数のBeamインスタンスを生成し，リストで返す
+        戻り値：Beamインスタンスのリスト
+        """
+        if self.num <= 1:
+            angles = [0.0]
+        else:
+            step = 100 / (self.num - 1)
+            angles = [-50 + step * i for i in range(self.num)]
+        return [
+            Beam(self.bird, angle, self.scale, self.speed, self.bounces)
+            for angle in angles
+        ]
+
+
+class ChargeShot:
+    """
+    スペースキー長押しによるチャージショット（弾幕）を管理・描画するクラス
+    """
+    MAX_CHARGE_FRAMES = 420  # 最大チャージフレーム数（50FPSで約8.4秒）
+    ACCEL_RATIO = 9.0  # 最終チャージ速度が初期速度の何倍になるか（指数加速）
+    # (必要チャージ進捗%, ビーム本数, 拡大率, 速度, 壁反射回数, ゲージ色)
+    LEVELS = [
+        (0.0, 1, 1.0, 10, 0, (220, 220, 220)),        # 短押し：通常ビーム
+        (100.0 / 3, 3, 1.3, 13, 1, (0, 200, 255)),    # Lv.1（約5.0秒）：3方向・1回反射
+        (200.0 / 3, 5, 1.6, 16, 2, (255, 200, 0)),    # Lv.2（約7.1秒）：5方向・2回反射
+        (100.0, 7, 2.0, 20, 3, (255, 60, 60)),        # MAX（8.4秒）：7方向・3回反射
+    ]
+
+    def __init__(self):
+        self.charging = False
+        self.charge_frames = 0
+        self.charge = 0.0
+        self.bar_width = 70
+        self.bar_height = 8
+
+    def start(self):
+        """チャージを開始する"""
+        self.charging = True
+        self.charge_frames = 0
+        self.charge = 0.0
+
+    def _get_level_info(self) -> tuple[float, int, float, float, int, tuple[int, int, int]]:
+        """現在のチャージ量に対応する段階設定を返す"""
+        current = __class__.LEVELS[0]
+        for level in __class__.LEVELS:
+            if self.charge >= level[0]:
+                current = level
+        return current
+
+    def release(self, bird: Bird) -> list[Beam]:
+        """
+        チャージを解放し，チャージ量に応じたビームのリストを返す
+        引数 bird：ビームを放つこうかとん
+        戻り値：生成されたBeamインスタンスのリスト
+        """
+        if not self.charging:
+            return []
+        _, num, scale, speed, bounces, _ = self._get_level_info()
+        self.charging = False
+        self.charge_frames = 0
+        self.charge = 0.0
+        if num == 1:
+            return [Beam(bird)]
+        return NeoBeam(bird, num, scale, speed, bounces).gen_beams()
+
+    def update(
+        self,
+        bird: Bird,
+        beams: pg.sprite.Group,
+        screen: pg.Surface,
+        tmr: int,
+    ):
+        """
+        チャージ量を加速度的に更新し，チャージ中であればこうかとんの近くにゲージを描画する
+        """
+        if not self.charging:
+            return
+        if not pg.key.get_pressed()[pg.K_SPACE]:
+            beams.add(self.release(bird))
+            return
+        self.charge_frames = min(self.charge_frames + 1, __class__.MAX_CHARGE_FRAMES)
+        if self.charge_frames >= __class__.MAX_CHARGE_FRAMES:
+            self.charge = 100.0
+        else:
+            ratio = self.charge_frames / __class__.MAX_CHARGE_FRAMES
+            self.charge = 100.0 * (__class__.ACCEL_RATIO**ratio - 1.0) / (__class__.ACCEL_RATIO - 1.0)
+        if self.charge_frames < 5:
+            return
+
+        bar_x = bird.rect.centerx - self.bar_width // 2
+        bar_y = bird.rect.bottom + 8
+        if bar_y + self.bar_height > HEIGHT:
+            bar_y = bird.rect.top - self.bar_height - 8
+        bar_x = max(2, min(WIDTH - self.bar_width - 2, bar_x))
+
+        bg_rect = pg.Rect(bar_x, bar_y, self.bar_width, self.bar_height)
+        pg.draw.rect(screen, (40, 40, 40), bg_rect)
+        fill_w = int(self.bar_width * (self.charge / 100.0))
+        _, _, _, _, _, color = self._get_level_info()
+        if self.charge >= 100.0 and (tmr // 4) % 2 == 0:
+            color = (255, 255, 120)
+        if fill_w > 0:
+            pg.draw.rect(screen, color, pg.Rect(bar_x, bar_y, fill_w, self.bar_height))
+
+        for threshold, *_ in __class__.LEVELS[1:-1]:
+            sep_x = bar_x + int(self.bar_width * (threshold / 100.0))
+            pg.draw.line(screen, (255, 255, 255), (sep_x, bar_y), (sep_x, bar_y + self.bar_height - 1), 1)
+        pg.draw.rect(screen, (255, 255, 255), bg_rect, 1)
 
 
 class Explosion(pg.sprite.Sprite):
@@ -200,7 +377,7 @@ class Enemy(pg.sprite.Sprite):
     敵機に関するクラス
     """
     imgs = [pg.image.load(f"fig/alien{i}.png") for i in range(1, 4)]
-    
+
     def __init__(self):
         super().__init__()
         self.image = pg.transform.rotozoom(random.choice(__class__.imgs), 0, 0.8)
@@ -253,6 +430,7 @@ def main():
     beams = pg.sprite.Group()
     exps = pg.sprite.Group()
     emys = pg.sprite.Group()
+    charge_shot = ChargeShot()
 
     tmr = 0
     clock = pg.time.Clock()
@@ -262,7 +440,9 @@ def main():
             if event.type == pg.QUIT:
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
-                beams.add(Beam(bird))
+                charge_shot.start()
+            if event.type == pg.KEYUP and event.key == pg.K_SPACE:
+                beams.add(charge_shot.release(bird))
         screen.blit(bg_img, [0, 0])
 
         if tmr%200 == 0:  # 200フレームに1回，敵機を出現させる
@@ -290,6 +470,7 @@ def main():
             return
 
         bird.update(key_lst, screen)
+        charge_shot.update(bird, beams, screen, tmr)
         beams.update()
         beams.draw(screen)
         emys.update()
