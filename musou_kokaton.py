@@ -232,7 +232,7 @@ class Score:
     def __init__(self):
         self.font = pg.font.Font(None, 50)
         self.color = (0, 0, 255)
-        self.value = 0
+        self.value = 1000
         self.image = self.font.render(f"Score: {self.value}", 0, self.color)
         self.rect = self.image.get_rect()
         self.rect.center = 100, HEIGHT-50
@@ -249,18 +249,23 @@ class Shield(pg.sprite.Sprite):
     """
     def __init__(self, bird: Bird, life: int):
         """
-        こうかとんの向いている方向に防御壁を生成する
+        こうかとんの向いている方向に光る防御壁を生成する
         引数1 bird：防御壁を出すこうかとん
         引数2 life：発動時間
         """
         super().__init__()
         width, height = 20, bird.rect.height*2
-        self.image = pg.Surface((width, height))
-        pg.draw.rect(self.image, (0, 0, 255), (0, 0, width, height))
-        self.image.set_colorkey((0, 0, 0))  # 回転でできる黒い余白を透明にする
         vx, vy = bird.dire
         angle = math.degrees(math.atan2(-vy, vx))
-        self.image = pg.transform.rotate(self.image, angle)
+        self.imgs = []
+        for glow in [(0, 100, 255), (0, 220, 255)]:  # 光の色を2種類用意
+            img = pg.Surface((width, height), pg.SRCALPHA)  # 透明なSurface
+            pg.draw.rect(img, (0, 0, 255, 150), (0, 0, width, height), border_radius=10)  # 外側の青
+            pg.draw.rect(img, (*glow, 220), (3, 3, width-6, height-6), border_radius=7)  # 内側の光
+            pg.draw.rect(img, (255, 255, 255), (7, 7, width-14, height-14), border_radius=3)  # 白い芯
+            self.imgs.append(pg.transform.rotate(img, angle))
+        self.blank = pg.Surface(self.imgs[0].get_size(), pg.SRCALPHA)  # 点滅の消灯用
+        self.image = self.imgs[0]
         self.rect = self.image.get_rect()
         # こうかとんの中心から，向いている方向に1体分ずらす
         self.rect.centerx = bird.rect.centerx+bird.rect.width*math.cos(math.radians(angle))
@@ -269,9 +274,13 @@ class Shield(pg.sprite.Sprite):
 
     def update(self):
         """
-        発動時間を1減算し，0未満になったら防御壁を削除する
+        発動時間を1減算し，光らせる（残り100フレーム未満は点滅）
+        0未満になったら防御壁を削除する
         """
         self.life -= 1
+        self.image = self.imgs[self.life//8 % 2]  # 8フレームごとに色を切り替える
+        if self.life < 100 and self.life//5 % 2 == 0:  # 消える直前の点滅
+            self.image = self.blank
         if self.life < 0:
             self.kill()
 
