@@ -242,11 +242,41 @@ class Score:
         screen.blit(self.image, self.rect)
 
 
+class Life:
+    """
+    残機数（ライフ）をハートで画面右下に表示するクラス
+    """
+    def __init__(self, num: int):
+        """
+        ハートのSurfaceを生成する
+        引数 num：初期残機数
+        """
+        self.num = num
+        self.image = pg.Surface((40, 40))  # 40x40の空のSurface
+        points = [(16*math.sin(t/100)**3 + 20,
+                   -(13*math.cos(t/100) - 5*math.cos(2*t/100)
+                     - 2*math.cos(3*t/100) - math.cos(4*t/100)) + 20
+                   ) for t in range(0, 628)]
+        pg.draw.polygon(self.image, (255, 0, 0), points)  # 赤いハートを描く
+        self.image.set_colorkey((0, 0, 0))  # 黒い部分を透明にする
+        self.rect = self.image.get_rect()
+
+    def update(self, screen: pg.Surface):
+        """
+        残機数の数だけハートを右から順に描画する
+        引数 screen：画面Surface
+        """
+        for i in range(self.num):
+            self.rect.center = WIDTH-50-50*i, HEIGHT-50  # 一番右が右から50・下から50
+            screen.blit(self.image, self.rect)
+
+
 def main():
     pg.display.set_caption("真！こうかとん無双")
     screen = pg.display.set_mode((WIDTH, HEIGHT))
     bg_img = pg.image.load(f"fig/pg_bg.jpg")
     score = Score()
+    life = Life(3)
 
     bird = Bird(3, (900, 400))
     bombs = pg.sprite.Group()
@@ -283,11 +313,13 @@ def main():
             score.value += 1  # 1点アップ
 
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
-            bird.change_img(8, screen)  # こうかとん悲しみエフェクト
-            score.update(screen)
-            pg.display.update()
-            time.sleep(2)
-            return
+            life.num -= 1  # 残機を1減らす
+            if life.num <= 0:  # 残機が0になったらゲームオーバー
+                bird.change_img(8, screen)  # こうかとん悲しみエフェクト
+                score.update(screen)
+                pg.display.update()
+                time.sleep(2)
+                return
 
         bird.update(key_lst, screen)
         beams.update()
@@ -299,6 +331,7 @@ def main():
         exps.update()
         exps.draw(screen)
         score.update(screen)
+        life.update(screen)
         pg.display.update()
         tmr += 1
         clock.tick(50)
