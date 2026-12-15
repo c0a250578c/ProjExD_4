@@ -126,6 +126,7 @@ class Bomb(pg.sprite.Sprite):
         self.rect.centerx = emy.rect.centerx
         self.rect.centery = emy.rect.centery+emy.rect.height//2
         self.speed = 6
+        self.state = "active"  # 爆弾の状態、デフォルトはactive
 
     def update(self):
         """
@@ -241,6 +242,32 @@ class Score:
         self.image = self.font.render(f"Score: {self.value}", 0, self.color)
         screen.blit(self.image, self.rect)
 
+class EMP:
+    """
+    発動時に存在する敵機と爆弾を無効化するクラス
+    """
+    def __init__(self, emys: pg.sprite.Group, bombs: pg.sprite.Group, screen: pg.Surface):
+        """
+        敵機と爆弾を無効化し，画面全体に半透明の黄色矩形を0.05秒表示する
+        """
+        # 敵機の無効化
+        for emy in emys:
+            emy.interval = math.inf  # intervalを無限大(inf)に設定
+            emy.image = pg.transform.laplacian(emy.image)
+
+        # 爆弾の無効化
+        for bomb in bombs:
+            bomb.speed /= 2
+            bomb.state = "inactive"  # 爆弾のステータスをinactiveに変更する
+
+        image = pg.Surface((WIDTH, HEIGHT))  # 新たなSurfaceを作る
+        pg.draw.rect(image, (255, 255, 0), (0, 0, WIDTH, HEIGHT))  # 黄色の短形
+        image.set_alpha(128)
+        screen.blit(image, (0,0))
+        pg.display.update()
+        time.sleep(0.05)  # 0.05秒描画
+
+
 
 def main():
     pg.display.set_caption("真！こうかとん無双")
@@ -263,6 +290,9 @@ def main():
                 return 0
             if event.type == pg.KEYDOWN and event.key == pg.K_SPACE:
                 beams.add(Beam(bird))
+            if event.type == pg.KEYDOWN and event.key == pg.K_e and score.value > 20:  # もしeキーが押され、スコアが20より大きかった場合
+                score.value -= 20  # スコアから20差し引き
+                EMP(emys, bombs, screen)  # EMP発動!!!!
         screen.blit(bg_img, [0, 0])
 
         if tmr%200 == 0:  # 200フレームに1回，敵機を出現させる
@@ -283,6 +313,8 @@ def main():
             score.value += 1  # 1点アップ
 
         for bomb in pg.sprite.spritecollide(bird, bombs, True):  # こうかとんと衝突した爆弾リスト
+            if bomb.state == "inactive":  # もし爆弾の状態がinactiveなら当たってもゲームオーバーとならない
+                continue
             bird.change_img(8, screen)  # こうかとん悲しみエフェクト
             score.update(screen)
             pg.display.update()
